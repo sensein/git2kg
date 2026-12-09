@@ -1,0 +1,12 @@
+# Latest activity assessment per repository (assessments accumulate; the newest wins).
+PREFIX bkr:  <https://brainkb.org/resource/>
+PREFIX g2k:  <https://brainkb.org/git2kg/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+SELECT ?repo ?status ?last ?assessedAt ?reason WHERE {
+  ?r g2k:repositoryFullName ?repo ; bkr:hasActivityAssessment ?a .
+  ?a prov:generatedAtTime ?assessedAt ; bkr:activityStatus ?status .
+  OPTIONAL { ?a bkr:lastActivityDate ?last }
+  OPTIONAL { ?a bkr:statusReason ?reason }
+  FILTER NOT EXISTS { ?r bkr:hasActivityAssessment ?a2 . ?a2 prov:generatedAtTime ?t2 .
+                      FILTER(STR(?t2) > STR(?assessedAt)) }
+} ORDER BY ?status ?repo

@@ -65,3 +65,9 @@ coverage.xml
 .idea/
 .DS_Store
 Thumbs.db
+docs/host_reader.md
+
+output/
+# local host-mode run orchestration (absolute local paths)
+scripts/host/
+docs/reader_task.md

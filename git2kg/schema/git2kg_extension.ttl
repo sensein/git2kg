@@ -1,0 +1,111 @@
+@prefix g2k:     <https://brainkb.org/git2kg/> .
+@prefix bkr:     <https://brainkb.org/resource/> .
+@prefix ner:     <https://brainkb.org/ner/> .
+@prefix prov:    <http://www.w3.org/ns/prov#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix sosa:    <http://www.w3.org/ns/sosa/> .
+@prefix skos:    <http://www.w3.org/2004/02/skos/core#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+
+# git2kg extension of the BrainKB Resource Ontology (BKR). Only what BKR and the Named
+# Entity Ontology do not already say: repository harvesting, domain classification,
+# entity roles and code-level dataset use. Everything else in a git2kg graph is BKR/NER.
+
+<https://brainkb.org/git2kg/>
+    a owl:Ontology ;
+    rdfs:label "git2kg extension of the BrainKB Resource Ontology"@en ;
+    owl:versionInfo "0.1.0" ;
+    rdfs:seeAlso <https://brainkb.org/resource/> , <https://brainkb.org/ner/> .
+
+# ---------------------------------------------------------------- domain
+g2k:DomainClassification a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "domain classification"@en ;
+    skos:definition "The research domain assigned to a resource from one repository snapshot, with the method, agent, confidence and verbatim evidence that support it."@en .
+
+g2k:hasDomainClassification a owl:ObjectProperty ;
+    rdfs:domain bkr:Resource ; rdfs:range g2k:DomainClassification ; rdfs:label "has domain classification"@en .
+g2k:classifiedResource a owl:ObjectProperty ;
+    owl:inverseOf g2k:hasDomainClassification ; rdfs:label "classified resource"@en .
+g2k:primaryDomain a owl:ObjectProperty ; rdfs:domain g2k:DomainClassification ; rdfs:range skos:Concept ;
+    rdfs:label "primary domain"@en .
+g2k:secondaryDomain a owl:ObjectProperty ; rdfs:domain g2k:DomainClassification ; rdfs:range skos:Concept ;
+    rdfs:label "secondary domain"@en .
+g2k:subdomain a owl:ObjectProperty ; rdfs:domain g2k:DomainClassification ; rdfs:range skos:Concept ;
+    rdfs:label "neuroscience sub-domain"@en .
+g2k:domain a owl:ObjectProperty ; rdfs:domain bkr:Resource ; rdfs:range skos:Concept ;
+    rdfs:label "domain (shortcut)"@en ;
+    skos:definition "Shortcut for the primary domain of the latest classification. The g2k:DomainClassification node carries its provenance."@en .
+g2k:isNeuroscience a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "is neuroscience"@en .
+g2k:classificationConfidence a owl:DatatypeProperty ; rdfs:range xsd:decimal ; rdfs:label "classification confidence"@en .
+g2k:classificationMethod a owl:DatatypeProperty ; rdfs:label "classification method"@en ;
+    skos:note "llm (validated reading), keyword_heuristic (no LLM), host_llm (the calling agent read the snapshot)."@en .
+g2k:classificationRationale a owl:DatatypeProperty ; rdfs:label "classification rationale"@en .
+g2k:keywordScore a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "keyword score"@en .
+g2k:evidenceQuote a owl:DatatypeProperty ; rdfs:label "evidence quote"@en ;
+    skos:definition "A verbatim span of the snapshot text, checked to occur in it."@en .
+
+# ---------------------------------------------------------------- entities
+g2k:hasEntity a owl:ObjectProperty ; rdfs:subPropertyOf dcterms:references ;
+    rdfs:domain bkr:Resource ; rdfs:label "has entity"@en ;
+    skos:definition "A named entity (Named Entity Ontology class) that the repository's documentation mentions."@en .
+g2k:entityRole a owl:ObjectProperty ; rdfs:domain ner:EntityMention ; rdfs:range skos:Concept ;
+    rdfs:label "entity role"@en ;
+    skos:note "Values under <https://brainkb.org/git2kg/entity-role/>: studied_subject, method_used, input_data, output_data, dependency, implemented_here, related, other."@en .
+
+# ---------------------------------------------------------------- datasets and dependencies
+g2k:usesDataset a owl:ObjectProperty ; rdfs:subPropertyOf bkr:mentions ;
+    rdfs:domain bkr:Resource ; rdfs:range bkr:Resource ; rdfs:label "uses dataset"@en ;
+    skos:definition "Shortcut: the repository's source code loads or references this dataset. The bkr:ResourceRelation (relation-type Requires) carries the code-line evidence."@en .
+g2k:usageRole a owl:ObjectProperty ; rdfs:domain bkr:ResourceRelation ; rdfs:range skos:Concept ;
+    rdfs:label "usage role"@en ; skos:note "Values from <https://brainkb.org/resource/usage-role/>."@en .
+g2k:datasetFamily a owl:DatatypeProperty ; rdfs:label "dataset family"@en ;
+    skos:note "The archive or loader that identified the dataset: dandi, openneuro, geo, zenodo, huggingface, nilearn, mne, allen, ..."@en .
+g2k:packageEcosystem a owl:DatatypeProperty ; rdfs:label "package ecosystem"@en .
+
+# ---------------------------------------------------------------- harvest provenance
+g2k:repositoryFullName a owl:DatatypeProperty ; rdfs:label "repository full name"@en .
+g2k:harvestedAtCommit a owl:ObjectProperty ; rdfs:range ner:CodeVersion ; rdfs:label "harvested at commit"@en .
+g2k:commitSha a owl:DatatypeProperty ; rdfs:label "commit SHA"@en .
+g2k:commitDate a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "commit date"@en .
+g2k:branch a owl:DatatypeProperty ; rdfs:label "branch"@en .
+g2k:gitBlobSha a owl:DatatypeProperty ; rdfs:label "git blob SHA"@en .
+g2k:characterCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "character count"@en .
+g2k:storedAt a owl:DatatypeProperty ; rdfs:label "stored at (path in the git2kg store)"@en .
+g2k:httpStatus a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "HTTP status"@en .
+g2k:groundingRemoval a owl:DatatypeProperty ; rdfs:label "grounding removal"@en ;
+    skos:definition "A value the LLM returned that was dropped because its quote or label is not in the snapshot text."@en .
+g2k:promptVersion a owl:DatatypeProperty ; rdfs:label "prompt version"@en .
+g2k:promptChecksum a owl:DatatypeProperty ; rdfs:label "prompt checksum"@en .
+g2k:temperature a owl:DatatypeProperty ; rdfs:range xsd:decimal ; rdfs:label "sampling temperature"@en .
+g2k:endpoint a owl:DatatypeProperty ; rdfs:label "LLM endpoint"@en .
+g2k:inputTokens a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "input tokens"@en .
+g2k:outputTokens a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "output tokens"@en .
+g2k:modelDigest a owl:DatatypeProperty ; rdfs:label "model digest"@en .
+g2k:modelParameterSize a owl:DatatypeProperty ; rdfs:label "model parameter size"@en .
+g2k:modelQuantization a owl:DatatypeProperty ; rdfs:label "model quantization"@en .
+g2k:modelFamily a owl:DatatypeProperty ; rdfs:label "model family"@en .
+g2k:modelRequested a owl:DatatypeProperty ; rdfs:label "model requested"@en .
+g2k:supersededSnapshot a owl:ObjectProperty ; rdfs:label "superseded snapshot"@en ;
+    skos:definition "An earlier record of the same repository, replaced when the repository changed; its graph is kept in the store's history."@en .
+
+# ---- languages, readings, checks (0.1.1)
+g2k:LanguageShare a owl:Class ; rdfs:label "language share"@en ;
+    skos:definition "The share of a repository's code in one programming language at a commit, from GitHub's languages API (bytes)."@en .
+g2k:hasLanguageShare a owl:ObjectProperty ; rdfs:range g2k:LanguageShare ; rdfs:label "has language share"@en .
+g2k:languageBytes a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "language bytes"@en .
+g2k:languageFraction a owl:DatatypeProperty ; rdfs:range xsd:decimal ; rdfs:label "language fraction"@en .
+g2k:Reading a owl:Class ; rdfs:subClassOf prov:Entity ; rdfs:label "LLM reading"@en ;
+    skos:definition "The structured reading (reading.json) a language model or agent produced from a repository's snapshot text."@en .
+g2k:ReadingCheck a owl:Class ; rdfs:subClassOf prov:Activity ; rdfs:label "reading check"@en ;
+    skos:definition "A run of git2kg's schema and verbatim-grounding check over a reading, with its time, checker and result."@en .
+g2k:IngestActivity a owl:Class ; rdfs:subClassOf prov:Activity ; rdfs:label "ingest"@en ;
+    skos:definition "git2kg turning a checked reading into the repository's graph (grounding filter, BKR conversion, ontology lookups)."@en .
+g2k:checkPassed a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "check passed"@en .
+g2k:schemaErrorCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "schema error count"@en .
+g2k:ungroundedCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "ungrounded quote count"@en .
+g2k:checkedReadingChecksum a owl:DatatypeProperty ; rdfs:label "checked reading checksum"@en .
+g2k:usesModel a owl:ObjectProperty ; rdfs:label "uses model"@en ;
+    skos:definition "The language model an agent ran on when it produced a reading."@en .

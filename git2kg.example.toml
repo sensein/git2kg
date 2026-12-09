@@ -1,0 +1,54 @@
+# git2kg configuration. Copy to git2kg.toml (or pass --config). Every key is optional.
+
+[store]
+dir = "kg_store"
+
+[kg]
+instance_base = "https://brainkb.org/kb/"   # same base as structsense: shared nodes join
+resource_key = "repo"                      # repo: github.com/owner/name | name: like structsense (may merge same-named repos)
+
+[github]
+token_env = ["GITHUB_TOKEN", "GH_TOKEN"]
+min_stars = 5
+include_forks = false
+pushed_after = ""                          # e.g. "2021-01-01"
+max_results_per_query = 100
+# queries = ["topic:neuroscience", "topic:spike-sorting", "neuroimaging in:description"]
+
+[llm]
+provider = "ollama"                        # ollama | openai | anthropic | host | none
+model = "qwen3:14b"                        # ollama default: llama3.1:8b; anthropic default: claude-opus-5-5
+base_url = ""                              # ollama: http://localhost:11434 ; openai-compatible: http://localhost:8000/v1
+api_key_env = ""                           # e.g. "OPENROUTER_API_KEY"
+temperature = 0.0
+num_ctx = 32768                            # ollama context window
+max_output_tokens = 6000                   # cap on the reading
+effort = "medium"                          # anthropic effort
+max_source_chars = 60000                   # longer snapshot text is cut (and the cut is recorded)
+timeout = 900
+retries = 1
+
+[classify]
+keep_non_neuroscience = false
+prefilter_min_score = 1                    # keyword hits before the LLM is asked (scan only)
+
+[code_scan]
+enabled = true
+max_files = 400
+max_file_bytes = 300000
+
+[dependencies]
+enabled = true
+
+[mapping]
+ols = true                                 # exact OLS4 matches for species, anatomy, cell types, assays, diseases
+
+[activity]
+enabled = true
+stale_after_days = 365
+inactive_after_days = 1095
+
+[watch]
+interval = "24h"
+reextract_on_change = true
+scan_on_watch = false                      # also discover new repos on each refresh

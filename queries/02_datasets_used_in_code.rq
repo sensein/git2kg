@@ -1,0 +1,12 @@
+# Datasets each repository's code uses, with the code line and permalink that show it.
+PREFIX bkr:  <https://brainkb.org/resource/>
+PREFIX g2k:  <https://brainkb.org/git2kg/>
+PREFIX ner:  <https://brainkb.org/ner/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?repo ?dataset ?relation ?line ?permalink WHERE {
+  ?r g2k:repositoryFullName ?repo ; bkr:hasRelation ?rel .
+  ?rel bkr:relatedResource ?d ; bkr:relationType ?relation ; bkr:evidencedByMention ?m .
+  ?d bkr:resourceName ?dataset .
+  ?m ner:evidenceText ?line ; prov:atLocation/rdfs:seeAlso ?permalink .
+} ORDER BY ?dataset ?repo

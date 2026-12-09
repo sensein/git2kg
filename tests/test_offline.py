@@ -1,0 +1,181 @@
+"""Offline tests: no network, no LLM. A fixture snapshot + a hand-written reading go
+through grounding, the BKR record (validated against the copied schema), the graph
+(vendored structsense converter), the time series and the SHACL gate."""
+import copy
+import json
+
+import pytest
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import RDF
+
+from git2kg import code_scan, config, deps, kg, record
+from git2kg.domains import heuristic_classification
+from git2kg.snapshot import RepoSnapshot, compose_source_text
+
+BKR = "https://brainkb.org/resource/"
+NER = "https://brainkb.org/ner/"
+G2K = "https://brainkb.org/git2kg/"
+
+README = """# spikekit
+
+spikekit performs spike sorting of Neuropixels recordings from the mouse visual cortex.
+It reads NWB files and writes sorted units. Install with:
+
+    pip install spikekit
+
+Tested on recordings from Mus musculus. It does not support tetrode data.
+Example data: https://dandiarchive.org/dandiset/000409
+"""
+CODE = 'from dandi.dandiapi import DandiAPIClient\nclient.get_dandiset("000409")\nurl = "https://osf.io/abcde"\n'
+
+
+def snapshot():
+    cfg = config.load(None, {"store": {"dir": "/tmp/unused"}})
+    s = RepoSnapshot(full_name="lab/spikekit", html_url="https://github.com/lab/spikekit",
+                     api_url="https://api.github.com/repos/lab/spikekit", default_branch="main",
+                     head_sha="a" * 40, head_commit_date="2026-11-01T10:00:00Z",
+                     harvest_started_at="2026-12-07T00:00:00.000000Z", harvest_ended_at="2026-12-07T00:00:05.000000Z",
+                     repo={"description": "Spike sorting for Neuropixels", "topics": ["neuroscience", "spike-sorting"],
+                           "license": {"spdx_id": "MIT", "name": "MIT License"},
+                           "owner": {"login": "lab", "type": "Organization", "html_url": "https://github.com/lab"},
+                           "stargazers_count": 42, "forks_count": 3, "pushed_at": "2026-11-01T10:00:00Z",
+                           "created_at": "2022-01-01T00:00:00Z"},
+                     readme={"path": "README.md", "sha": "b" * 40, "text": README},
+                     releases=[{"tag": "v1.0.0", "published_at": "2025-05-01T00:00:00Z"},
+                               {"tag": "v0.9.0", "published_at": "2024-05-01T00:00:00Z"}],
+                     languages={"Python": 1000})
+    hits = code_scan.scan_text("spikekit/io.py", CODE, f"{s.html_url}/blob/{s.head_sha}")
+    hits += code_scan.scan_text("README.md", README, f"{s.html_url}/blob/{s.head_sha}")
+    from dataclasses import asdict
+    s.dataset_hits = [asdict(h) for h in code_scan.merge_hits(hits, 10)]
+    s.dependencies = [asdict(d) for d in deps.parse_manifest("requirements.txt", "numpy>=1.24\npynwb\n")]
+    s.source_text, _ = compose_source_text(s, 60000)
+    s.source_sha256 = "0" * 64
+    return cfg, s
+
+
+READING = {
+    "is_research_code": True, "extracted_type": "tool",
+    "description": "Spike sorting of Neuropixels recordings.",
+    "is_neuroscience": True, "primary_domain": "neuroscience", "secondary_domains": [],
+    "neuroscience_subdomains": ["spike_sorting", "electrophysiology"], "domain_confidence": 0.95,
+    "domain_rationale": "It sorts spikes from Neuropixels recordings.",
+    "domain_evidence": ["performs spike sorting of Neuropixels recordings", "a quote that is invented"],
+    "entities": [
+        {"text": "Mus musculus", "label": "Species", "role": "studied_subject", "confidence": 0.9, "quote": "Tested on recordings from Mus musculus"},
+        {"text": "visual cortex", "label": "BrainRegion", "role": "studied_subject", "confidence": 0.8, "quote": "the mouse visual cortex"},
+        {"text": "NWB", "label": "DataFormat", "role": "input_data", "confidence": 0.9, "quote": "It reads NWB files"},
+        {"text": "Kilosort", "label": "Software", "role": "related", "confidence": 0.5, "quote": "Kilosort is great"},
+    ],
+    "scope_statement": "Neuropixels recordings from mouse visual cortex",
+    "scope_quote": "spike sorting of Neuropixels recordings from the mouse visual cortex",
+    "tasks": [{"label": "spike sorting", "quote": "performs spike sorting"}],
+    "inputs": [{"name": "NWB files", "format": "NWB", "description": "", "quote": "It reads NWB files"}],
+    "outputs": [{"name": "sorted units", "format": "", "description": "", "quote": "writes sorted units"}],
+    "limitations": [{"statement": "No tetrode support", "quote": "It does not support tetrode data"}],
+    "not_stated": [],
+}
+META = {"provider": "ollama", "model_requested": "m", "model_served": "m", "model_digest": "sha256:x",
+        "requested_at": "2026-12-07T00:00:06.000000Z", "completed_at": "2026-12-07T00:00:09.000000Z",
+        "prompt_sha256": "1" * 64, "prompt_version": "test", "temperature": 0.0, "usage": {"input_tokens": 10, "output_tokens": 5}}
+
+
+def build():
+    cfg, s = snapshot()
+    reading = record.coerce_reading(copy.deepcopy(READING))
+    domain = {k: reading[k] for k in ("is_neuroscience", "primary_domain", "secondary_domains",
+                                       "neuroscience_subdomains", "domain_confidence", "domain_rationale")}
+    gr = record.Grounder(s.source_text)
+    domain.update(domain_evidence=[q for q in reading["domain_evidence"] if gr.has(q)], method="llm", keyword_score=5)
+    rec, grounding = record.build_record(s, reading, META, domain)
+    g = kg.build(cfg, s, rec, reading, META, domain, grounding, {})
+    return cfg, s, rec, grounding, g, domain
+
+
+def test_detectors_find_code_datasets():
+    _, s = snapshot()
+    keys = {h["key"] for h in s.dataset_hits}
+    assert "dandi:dandi:000409" in keys and "osf:abcde" in keys
+    dandi = next(h for h in s.dataset_hits if h["key"] == "dandi:dandi:000409")
+    assert {l["path"] for l in dandi["locations"]} == {"spikekit/io.py", "README.md"}
+    assert dandi["locations"][0]["permalink"].startswith("https://github.com/lab/spikekit/blob/" + "a" * 40)
+
+
+def test_record_is_valid_bkr_and_grounded():
+    _, _, rec, grounding, _, domain = build()
+    assert record.validate_record(rec) == []
+    assert domain["domain_evidence"] == ["performs spike sorting of Neuropixels recordings"]
+    # entity whose quote is invented keeps its surface form only if the text has it
+    assert "Kilosort" not in [e["text"] for e in grounding["entities"]]
+    scope = rec["applicability"]["declared"][0]
+    assert [c["label"] for c in scope["species"]] == ["Mus musculus"]
+    assert rec["license"] == "https://spdx.org/licenses/MIT.html"
+    assert [v["version"] for v in rec["versions"]] == ["v0.9.0", "v1.0.0"]
+
+
+def test_graph_links_and_provenance():
+    cfg, s, rec, _, g, _ = build()
+    res = kg.resource_iri(cfg, s.full_name, s.name)
+    assert (res, RDF.type, URIRef(BKR + "Resource")) in g
+    # dataset used in code -> Requires, with a code-line mention
+    rels = list(g.objects(res, URIRef(BKR + "hasRelation")))
+    types = {str(g.value(r, URIRef(BKR + "relationType"))).rsplit("/", 1)[1] for r in rels}
+    assert "Requires" in types
+    assert any(g.objects(r, URIRef(BKR + "evidencedByMention")) for r in rels)
+    assert list(g.objects(res, URIRef(G2K + "usesDataset")))
+    # classified entities
+    assert any(g.subjects(URIRef(NER + "classifiedAsClass"), URIRef(NER + "Species")))
+    # domain with provenance
+    dc = g.value(res, URIRef(G2K + "hasDomainClassification"))
+    assert g.value(dc, URIRef(G2K + "primaryDomain")) == URIRef(kg.DOMAIN_NS + "neuroscience")
+    assert g.value(dc, URIRef("http://www.w3.org/ns/prov#wasGeneratedBy")) is not None
+    # dependencies
+    assert len(list(g.objects(res, URIRef(BKR + "hasDependency")))) == 2
+
+
+def test_time_series_is_idempotent_per_week():
+    cfg, s, *_ = build()
+    weekly = [{"week": 1730000000, "total": 4}, {"week": 1730604800, "total": 1}]
+    head = {"sha": "a" * 40, "commit": {"committer": {"date": "2026-11-01T10:00:00Z"}}}
+    g1 = kg.observation_graph(cfg, s.full_name, s.name, s.repo, head, 2, weekly, "2026-12-07T00:00:00.000000Z")
+    g2 = kg.observation_graph(cfg, s.full_name, s.name, s.repo, head, 2, weekly, "2026-12-14T00:00:00.000000Z")
+    week_obs = lambda g: {o for o in g.subjects(URIRef("http://www.w3.org/ns/sosa/observedProperty"),
+                                                 URIRef(G2K + "property/commits_per_week"))}
+    assert week_obs(g1) == week_obs(g2) and len(week_obs(g1)) == 2
+    stars = lambda g: {o for o in g.subjects(URIRef("http://www.w3.org/ns/sosa/observedProperty"), URIRef(G2K + "property/stars"))}
+    assert len(stars(g1 + g2)) == 2   # one per refresh: a series
+
+
+def test_shacl_gate(tmp_path):
+    pytest.importorskip("pyshacl")
+    from git2kg import validate
+    _, _, _, _, g, _ = build()
+    g += kg.domain_scheme()
+    p = tmp_path / "kg.ttl"
+    p.write_text(g.serialize(format="turtle"))
+    rep = validate.validate(p)
+    assert rep["ok"], rep["violations"][:5]
+
+
+def test_heuristic():
+    assert heuristic_classification("spike sorting of Neuropixels electrophysiology")["is_neuroscience"]
+    assert not heuristic_classification("a web framework for building REST APIs")["is_neuroscience"]
+
+
+def test_no_llm_path_is_valid(tmp_path):
+    cfg, s = snapshot()
+    heur = heuristic_classification(s.source_text)
+    domain = {**heur, "secondary_domains": [], "domain_evidence": [], "method": "keyword_heuristic"}
+    rec, grounding = record.build_record(s, None, None, domain)
+    assert record.validate_record(rec) == []
+    assert "applicability" in rec["not_found_fields"]
+    g = kg.build(cfg, s, rec, None, None, domain, grounding, {})
+    assert heur["is_neuroscience"] and "spike_sorting" in heur["neuroscience_subdomains"]
+    pytest.importorskip("pyshacl")
+    from git2kg import validate
+    g += kg.domain_scheme()
+    p = tmp_path / "kg.ttl"
+    p.write_text(g.serialize(format="turtle"))
+    rep = validate.validate(p)
+    assert rep["ok"], rep["violations"][:5]
+    assert any(f["shape"] == "ScopedResourceShape" for f in rep["findings"])   # declared absence = finding

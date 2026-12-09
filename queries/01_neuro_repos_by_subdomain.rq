@@ -1,0 +1,12 @@
+# Neuroscience repositories, their sub-domains and the classification provenance.
+PREFIX bkr:  <https://brainkb.org/resource/>
+PREFIX g2k:  <https://brainkb.org/git2kg/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+SELECT ?repo ?subdomain ?confidence ?method ?model ?at WHERE {
+  ?r g2k:repositoryFullName ?repo ; g2k:hasDomainClassification ?c .
+  ?c g2k:isNeuroscience true ; g2k:classificationConfidence ?confidence ;
+     g2k:classificationMethod ?method ; prov:generatedAtTime ?at .
+  OPTIONAL { ?c g2k:subdomain/skos:prefLabel ?subdomain }
+  OPTIONAL { ?c prov:wasAttributedTo/<https://brainkb.org/ner/modelName> ?model }
+} ORDER BY ?repo
