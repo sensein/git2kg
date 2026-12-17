@@ -30,9 +30,10 @@ class Pipeline:
         self.cfg = cfg
         self.store = Store(cfg["store"]["dir"])
         token = config_mod.github_token(cfg)
-        if token:   # the vendored activity checker reads GITHUB_TOKEN / GH_TOKEN
+        if token:   # the vendored activity checker reads only GITHUB_TOKEN / GH_TOKEN
             import os
-            os.environ.setdefault("GITHUB_TOKEN", token)
+            if not os.environ.get("GITHUB_TOKEN"):   # unset or empty; a set value is kept
+                os.environ["GITHUB_TOKEN"] = token
         self.gh = GitHub(token=token, timeout=int(cfg["github"]["timeout"]))
         self.provider = get_provider(cfg)
         self.report: dict = {"started_at": now_iso(), "provider": self.provider.describe(), "repos": []}
