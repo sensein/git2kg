@@ -25,10 +25,12 @@ RAW = "https://raw.githubusercontent.com"
 
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-# first path segments of github.com that are site pages, not owners
-_RESERVED = {"orgs", "topics", "search", "settings", "marketplace", "explore", "notifications",
-             "collections", "trending", "sponsors", "features", "about", "login", "join", "new",
-             "organizations", "apps", "users", "pulls", "issues", "codespaces", "enterprise"}
+# first path segments of github.com that are site pages, not owners (GitHub reserves these names)
+_RESERVED = {"about", "account", "advisories", "apps", "codespaces", "collections", "contact",
+             "customer-stories", "dashboard", "enterprise", "enterprises", "events", "explore",
+             "features", "issues", "join", "login", "logout", "marketplace", "new", "notifications",
+             "organizations", "orgs", "pricing", "pulls", "readme", "search", "security", "settings",
+             "site", "sponsors", "stars", "topics", "trending", "user-attachments", "users"}
 
 
 def parse_repo(text: str) -> str:
@@ -36,35 +38,40 @@ def parse_repo(text: str) -> str:
 
     Accepts ``owner/repo``; http(s) links with or without scheme or ``www.``, including
     deep links (``/tree/main/src``, ``/blob/...``, ``/issues/3``, query, fragment);
-    ``git@github.com:owner/repo.git``, ``ssh://`` and ``git://`` clone URLs;
+    ``git@github.com:owner/repo.git`` (any SSH user), ``ssh://`` and ``git://`` clone URLs,
+    wiki clone URLs (``owner/repo.wiki.git``);
     ``api.github.com/repos/owner/repo/...`` and ``raw.githubusercontent.com/owner/repo/...``.
     Raises ValueError for anything else.
     """
     s = text.strip()
     t = re.sub(r"[?#].*$", "", s)
-    t = re.sub(r"^git@github\.com:", "github.com/", t, flags=re.I)
+    t = re.sub(r"^[^@/:\s]+@github\.com:", "github.com/", t, flags=re.I)  # scp-style SSH
     t = re.sub(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]+@)?", "", t, flags=re.I)  # scheme and user@
     raw_host, _, path = t.partition("/")
     host = raw_host.lower().split(":")[0]
     parts = [p for p in path.split("/") if p]
     if host in ("github.com", "www.github.com"):
-        if parts and parts[0].lower() in _RESERVED:
-            raise ValueError(f"not a repository link: {text!r}")
+        pass
     elif host == "api.github.com":
         if not parts or parts[0] != "repos":
             raise ValueError(f"not a repository link: {text!r}")
         parts = parts[1:]
     elif host == "raw.githubusercontent.com":
-        pass
+        if parts and parts[0] == "wiki":  # raw.githubusercontent.com/wiki/owner/repo/Page.md
+            parts = parts[1:]
     elif "." not in host and len(parts) == 1 and "://" not in s and "@" not in s:
         parts = [raw_host, parts[0]]  # bare owner/repo
     else:
         raise ValueError(f"not a GitHub repository: {text!r}")
+    if host != "api.github.com" and parts and parts[0].lower() in _RESERVED:
+        raise ValueError(f"not a repository link: {text!r}")
     if len(parts) < 2:
         raise ValueError(f"no owner/repo in {text!r}")
     owner, repo = parts[0], parts[1]
-    if repo.lower().endswith(".git"):
+    while repo.lower().endswith(".git"):
         repo = repo[:-4]
+    if repo.lower().endswith(".wiki"):  # GitHub does not allow repository names ending in .wiki
+        repo = repo[:-5]
     if not _OWNER.match(owner) or not _REPO.match(repo) or repo in (".", ".."):
         raise ValueError(f"not a valid owner/repo in {text!r}")
     return f"{owner}/{repo}"
