@@ -313,6 +313,11 @@ def _host_pipeline(tmp_path, monkeypatch, keep):
         current["s"] = s
         return s
 
+    from git2kg.github import GitHub
+
+    def no_network(*a, **k):
+        raise AssertionError("host-mode tests must not call GitHub")
+    monkeypatch.setattr(GitHub, "_request", no_network)
     p.gh.repo = lambda name: current["s"].repo
     p.gh.commit = lambda name, ref: {"sha": current["s"].head_sha, "commit": {}}
     p.gh.commit_activity = lambda name: []
@@ -398,3 +403,66 @@ def test_stored_at_matches_the_lowercased_snapshot_directory():
     g = kg.build(cfg, s, rec, record.coerce_reading(copy.deepcopy(READING)), META, domain, grounding, {})
     stored = [str(o) for o in g.objects(None, URIRef(G2K + "storedAt"))]
     assert stored == [f"snapshots/lab__spikekit/{s.head_sha}/source.txt"]
+
+
+def test_reread_refuses_while_a_newer_commit_waits_for_a_host_reading(tmp_path, monkeypatch):
+    """In the graph at A, B prepared and its reading half written: a reread must not read A
+    and discard B's bundle and pending state."""
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=True)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-A")
+    assert p.ingest_host("lab/spikekit", str(d / "reading.json"), "x")["status"] == "in_kg"
+    at("b" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-B")
+
+    p2 = Pipeline_without_keep(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        p2.reread("lab/spikekit")
+    assert "waiting for a host reading" in str(e.value)
+    assert (d / "reading.json").exists()
+    st = p2.store.known("lab/spikekit")
+    assert st["status"] == "pending_host" and st["pending_sha"] == "b" * 40
+    assert [f for f, _ in p2.pending_bundles()] == ["lab/spikekit"]
+
+
+def test_cleanup_leaves_a_bundle_prepared_for_another_pending_commit(tmp_path, monkeypatch):
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=False)
+    s_a = at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    st = p.store.repo_state("lab/spikekit")
+    at("b" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)          # bundle and pending_sha now B
+    p._drop(s_a, keep=False)                                       # finishing A must not take B's bundle
+    assert p.store.host_dir("lab/spikekit").exists()
+    assert st["pending_sha"] == "b" * 40
+
+
+@pytest.mark.parametrize("damage", ["", "{not json", "[]"])
+def test_prepare_recovers_from_a_damaged_bundle_ref(tmp_path, monkeypatch, damage):
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=False)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-A")
+    (d / "snapshot.ref.json").write_text(damage)
+    assert p.process("lab/spikekit", explicit=True, force=True)["status"] == "pending_host"
+    assert json.loads((d / "snapshot.ref.json").read_text())["sha"] == "a" * 40
+    assert not (d / "reading.json").exists()     # cannot tell which commit it was for
+
+
+def test_preparing_the_same_commit_without_the_option_keeps_the_snapshot(tmp_path, monkeypatch):
+    """full_scan.sh harvests with --keep-snapshots; the agent then runs `prepare` again
+    without it (as the host-mode steps show): ingest must still keep the snapshot."""
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=True)
+    s = at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    p_no, at_no = _host_pipeline(tmp_path, monkeypatch, keep=False)
+    at_no("a" * 40)
+    p_no.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p_no, "model-A")
+    assert p_no.ingest_host("lab/spikekit", str(d / "reading.json"), "x")["status"] == "in_kg"
+    assert (p_no.store.snapshot_dir(s.full_name, s.head_sha) / "snapshot.json").exists()
+    at_no("c" * 40)                                                  # a new commit without the option
+    p_no.process("lab/spikekit", explicit=True, force=True)
+    assert p_no.store.known("lab/spikekit")["keep_snapshot"] is False

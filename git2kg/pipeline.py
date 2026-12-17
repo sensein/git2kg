@@ -17,7 +17,7 @@ from git2kg.github import GitHub, GitHubError, now_iso
 from git2kg.llm import HostModeRequired, LLMError, get_provider, read_with_retries
 from git2kg.llm.reading import PROMPT_VERSION, READING_SCHEMA, SYSTEM_PROMPT, USER_TEMPLATE
 from git2kg.snapshot import RepoSnapshot, harvest
-from git2kg.store import Store
+from git2kg.store import Store, _atomic_write
 from git2kg.vendor import resource_activity as ra
 
 
@@ -106,9 +106,12 @@ class Pipeline:
 
         s = harvest(self.gh, full_name, self.cfg, ref=head)
         self.store.save_snapshot(s)
-        # whether this harvest keeps its snapshot sticks to the repository, so a later
-        # `ingest` (host mode) keeps it too without being given --keep-snapshots again
-        self.store.repo_state(full_name)["keep_snapshot"] = bool(self.cfg["store"].get("keep_snapshots"))
+        # Whether this harvest keeps its snapshot sticks to the repository, so a later `ingest`
+        # (host mode) keeps it too without --keep-snapshots. Harvesting the same commit again
+        # (e.g. `prepare` run again without the option) does not undo it; a new commit does.
+        st = self.store.repo_state(full_name)
+        keep = bool(self.cfg["store"].get("keep_snapshots")) or st.get("keep_snapshot_sha") == s.head_sha
+        st.update(keep_snapshot=keep, keep_snapshot_sha=s.head_sha if keep else None)
         heur = heuristic_classification(s.source_text)
         out.update(head_sha=s.head_sha, keyword_score=heur["keyword_score"])
         if not explicit and heur["keyword_score"] < int(self.cfg["classify"]["prefilter_min_score"]):
@@ -140,6 +143,11 @@ class Pipeline:
     def reread(self, full_name: str, sha: Optional[str] = None) -> dict:
         """Read the stored snapshot again (another model, a new prompt) without harvesting."""
         st = self.store.known(full_name) or {}
+        pending = st.get("pending_sha") if st.get("status") == "pending_host" else None
+        if pending and (sha or st.get("head_sha") or pending) != pending:
+            raise SystemExit(f"{full_name} has commit {pending[:12]} waiting for a host reading "
+                             f"(see `git2kg pending`): rereading the older commit would discard it. "
+                             f"Ingest that reading first, or delete {self.store.host_dir(full_name)} to drop it.")
         sha = sha or st.get("head_sha") or st.get("pending_sha")
         if not sha:
             snaps = sorted((self.store.root / "snapshots" / full_name.lower().replace("/", "__")).glob("*/snapshot.json"),
@@ -243,10 +251,20 @@ class Pipeline:
         return bool(self.cfg["store"].get("keep_snapshots")
                     or (self.store.known(s.full_name) or {}).get("keep_snapshot"))
 
+    def _bundle_sha(self, full_name: str) -> Optional[str]:
+        """The commit the host bundle was prepared for; None when there is no readable ref."""
+        try:
+            return json.loads((self.store.host_dir(full_name) / "snapshot.ref.json").read_text()).get("sha")
+        except (OSError, ValueError, AttributeError):
+            return None
+
     def _drop(self, s: RepoSnapshot, keep: Optional[bool] = None):
-        """Clean up after a repository is finished: the host bundle always goes, the snapshot
-        unless it is kept."""
-        self.store.drop_host_bundle(s.full_name)
+        """Clean up after a repository is finished: the host bundle goes (unless it was prepared
+        for another commit that is still pending), the snapshot unless it is kept."""
+        st = self.store.known(s.full_name) or {}
+        bsha = self._bundle_sha(s.full_name)
+        if not (bsha and bsha != s.head_sha and st.get("status") == "pending_host" and st.get("pending_sha") == bsha):
+            self.store.drop_host_bundle(s.full_name)
         if not (self._keeps(s) if keep is None else keep):
             self.store.drop_snapshot(s.full_name, s.head_sha)
 
@@ -260,16 +278,16 @@ class Pipeline:
     # ---------------------------------------------------------- host mode
     def prepare_host(self, s: RepoSnapshot):
         d = self.store.host_dir(s.full_name)
-        ref = d / "snapshot.ref.json"
-        if ref.exists() and json.loads(ref.read_text()).get("sha") != s.head_sha:
-            # a reading (and its meta and checks) belongs to the snapshot it was written for
+        if d.exists() and self._bundle_sha(s.full_name) != s.head_sha:
+            # a reading (and its meta and checks) belongs to the snapshot it was written for;
+            # a missing or unreadable ref counts as another snapshot
             for name in ("reading.json", "reading.meta.json", "reading.checks.jsonl"):
                 (d / name).unlink(missing_ok=True)
         d.mkdir(parents=True, exist_ok=True)
         (d / "system_prompt.md").write_text(SYSTEM_PROMPT)
         (d / "user_prompt.md").write_text(USER_TEMPLATE.format(sha=s.head_sha, text=s.source_text))
         (d / "reading.schema.json").write_text(json.dumps(READING_SCHEMA, indent=1))
-        (d / "snapshot.ref.json").write_text(json.dumps({"full_name": s.full_name, "sha": s.head_sha}))
+        _atomic_write(d / "snapshot.ref.json", json.dumps({"full_name": s.full_name, "sha": s.head_sha}))
         (d / "INSTRUCTIONS.md").write_text(
             "Read system_prompt.md and user_prompt.md. Write reading.json that validates against "
             "reading.schema.json (quotes copied verbatim from the source text). Then run:\n\n"

@@ -54,8 +54,9 @@ limits and rebuilds `output/kg.ttl` every 50 repositories. With an LLM provider 
 in host mode it stops after the harvest, with bundles waiting for readings (see below). Either way
 it writes `output/status.txt`, and re-running resumes.
 
-The script passes `--keep-snapshots`, and that choice sticks to each repository: a later
-`git2kg ingest` keeps the snapshot too, without the option. So another LLM's reading can be added
+The script passes `--keep-snapshots`, and that choice sticks to each repository until it is
+harvested at a new commit without the option: a later `git2kg ingest`, or `git2kg prepare` of the
+same commit, keeps the snapshot too. So another LLM's reading can be added
 later without re-harvesting: `git2kg reread owner/repo --store output --provider anthropic`
 (`reread` uses a provider; reading it yourself again means `git2kg prepare`, which harvests).
 Elsewhere snapshots are deleted after processing unless you pass `--keep-snapshots` (or set
@@ -63,7 +64,9 @@ Elsewhere snapshots are deleted after processing unless you pass `--keep-snapsho
 `git2kg add owner/repo --force --keep-snapshots` harvests the repository again.
 
 Kept snapshots accumulate, one per harvested commit, under `snapshots/<owner>__<repo>/<sha>/`
-(about 100-150 KB each). `reread` reads the latest; older commit folders can be deleted. Host
+(about 100-150 KB each). `reread` reads the commit the repository is recorded at (the folder
+named by its `head_sha` in `state.json`); older commit folders can be deleted. It refuses while a
+newer commit is waiting for a host reading, so that reading is not discarded. Host
 bundles (`host/<owner>__<repo>/`) are always removed once a repository is ingested, and a bundle
 prepared for a new commit never keeps the reading written for an earlier one.
 
