@@ -26,9 +26,12 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from rdflib import Graph
+from rdflib import Graph, URIRef
+from rdflib.namespace import RDF
 
 from git2kg.github import now_iso
+
+SOSA_OBSERVATION = URIRef("http://www.w3.org/ns/sosa/Observation")
 
 
 def slug(full_name: str) -> str:
@@ -131,9 +134,18 @@ class Store:
         _atomic_write(self.repo_dir(full_name) / "activity.ttl", g.serialize(format="turtle"))
 
     def append_observations(self, full_name: str, g: Graph):
+        """Add one run's observations to the repository's series.
+
+        Most observations are new nodes at every run (their IRI includes the run time).
+        A weekly commit total keeps one IRI per week, so re-observing that week replaces
+        the stored node (value, result time, generating run) instead of piling a second
+        result time onto it: the latest observation of a week wins."""
         p = self.repo_dir(full_name) / "observations.ttl"
         if p.exists():
-            g.parse(p, format="turtle")
+            old = Graph().parse(p, format="turtle")
+            for o in set(g.subjects(RDF.type, SOSA_OBSERVATION)):
+                old.remove((o, None, None))
+            g = old + g
         _atomic_write(p, g.serialize(format="turtle"))
 
     def append_runs(self, g: Graph):
