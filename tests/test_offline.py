@@ -420,23 +420,14 @@ def test_reread_refuses_while_a_newer_commit_waits_for_a_host_reading(tmp_path, 
     p2 = Pipeline_without_keep(tmp_path)
     with pytest.raises(SystemExit) as e:
         p2.reread("lab/spikekit")
-    assert "waiting for a host reading" in str(e.value)
+    msg = str(e.value)
+    assert "waiting for a host reading" in msg
+    assert "git2kg ingest lab/spikekit" in msg and "git2kg add lab/spikekit --force" in msg
+    assert "delete" not in msg
     assert (d / "reading.json").exists()
     st = p2.store.known("lab/spikekit")
     assert st["status"] == "pending_host" and st["pending_sha"] == "b" * 40
     assert [f for f, _ in p2.pending_bundles()] == ["lab/spikekit"]
-
-
-def test_cleanup_leaves_a_bundle_prepared_for_another_pending_commit(tmp_path, monkeypatch):
-    p, at = _host_pipeline(tmp_path, monkeypatch, keep=False)
-    s_a = at("a" * 40)
-    p.process("lab/spikekit", explicit=True, force=True)
-    st = p.store.repo_state("lab/spikekit")
-    at("b" * 40)
-    p.process("lab/spikekit", explicit=True, force=True)          # bundle and pending_sha now B
-    p._drop(s_a, keep=False)                                       # finishing A must not take B's bundle
-    assert p.store.host_dir("lab/spikekit").exists()
-    assert st["pending_sha"] == "b" * 40
 
 
 @pytest.mark.parametrize("damage", ["", "{not json", "[]"])
@@ -466,3 +457,21 @@ def test_preparing_the_same_commit_without_the_option_keeps_the_snapshot(tmp_pat
     at_no("c" * 40)                                                  # a new commit without the option
     p_no.process("lab/spikekit", explicit=True, force=True)
     assert p_no.store.known("lab/spikekit")["keep_snapshot"] is False
+
+
+def test_reread_refuses_in_host_mode_and_changes_nothing(tmp_path, monkeypatch):
+    """With provider host, reread has no reader: it must not rebuild the record from keyword
+    heuristics over the agent's reading, nor touch a pending bundle."""
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=True)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-A")
+    assert p.ingest_host("lab/spikekit", str(d / "reading.json"), "x")["status"] == "in_kg"
+    graph_before = (p.store.repo_dir("lab/spikekit") / "extraction.ttl").read_text()
+    state_before = json.dumps(p.store.known("lab/spikekit"), sort_keys=True)
+    with pytest.raises(SystemExit) as e:
+        p.reread("lab/spikekit")                       # p is a host-mode pipeline
+    assert "--provider" in str(e.value)
+    assert (p.store.repo_dir("lab/spikekit") / "extraction.ttl").read_text() == graph_before
+    assert json.dumps(p.store.known("lab/spikekit"), sort_keys=True) == state_before
+    assert p.store.known("lab/spikekit")["domain_method"] == "host_llm"

@@ -64,9 +64,10 @@ Elsewhere snapshots are deleted after processing unless you pass `--keep-snapsho
 `git2kg add owner/repo --force --keep-snapshots` harvests the repository again.
 
 Kept snapshots accumulate, one per harvested commit, under `snapshots/<owner>__<repo>/<sha>/`
-(about 100-150 KB each). `reread` reads the commit the repository is recorded at (the folder
-named by its `head_sha` in `state.json`); older commit folders can be deleted. It refuses while a
-newer commit is waiting for a host reading, so that reading is not discarded. Host
+(about 100-150 KB each). `reread` reads the commit recorded in `state.json` (`head_sha`, or
+`pending_sha` for a repository still waiting for its first host reading); older commit folders can
+be deleted. It refuses while a newer commit is waiting for a host reading, so that reading is not
+discarded, and it refuses in host mode, where it would replace the reading with keyword heuristics. Host
 bundles (`host/<owner>__<repo>/`) are always removed once a repository is ingested, and a bundle
 prepared for a new commit never keeps the reading written for an earlier one.
 

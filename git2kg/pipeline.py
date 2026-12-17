@@ -17,7 +17,7 @@ from git2kg.github import GitHub, GitHubError, now_iso
 from git2kg.llm import HostModeRequired, LLMError, get_provider, read_with_retries
 from git2kg.llm.reading import PROMPT_VERSION, READING_SCHEMA, SYSTEM_PROMPT, USER_TEMPLATE
 from git2kg.snapshot import RepoSnapshot, harvest
-from git2kg.store import Store, _atomic_write
+from git2kg.store import Store, atomic_write
 from git2kg.vendor import resource_activity as ra
 
 
@@ -142,12 +142,20 @@ class Pipeline:
 
     def reread(self, full_name: str, sha: Optional[str] = None) -> dict:
         """Read the stored snapshot again (another model, a new prompt) without harvesting."""
+        if self.provider.name == "host":
+            # host mode has no reader to call here: the record would fall back to keyword
+            # heuristics and overwrite the agent's reading in the graph
+            raise SystemExit("reread needs an LLM provider: pass --provider ollama, openai or anthropic "
+                             "(or none for keyword heuristics). To read the repository yourself again, "
+                             f"`git2kg prepare {full_name}` harvests it and writes a new bundle.")
         st = self.store.known(full_name) or {}
         pending = st.get("pending_sha") if st.get("status") == "pending_host" else None
         if pending and (sha or st.get("head_sha") or pending) != pending:
             raise SystemExit(f"{full_name} has commit {pending[:12]} waiting for a host reading "
                              f"(see `git2kg pending`): rereading the older commit would discard it. "
-                             f"Ingest that reading first, or delete {self.store.host_dir(full_name)} to drop it.")
+                             f"Write that reading and run `git2kg ingest {full_name}`, or run "
+                             f"`git2kg add {full_name} --force --provider <provider>` to harvest and read "
+                             f"the latest commit instead.")
         sha = sha or st.get("head_sha") or st.get("pending_sha")
         if not sha:
             snaps = sorted((self.store.root / "snapshots" / full_name.lower().replace("/", "__")).glob("*/snapshot.json"),
@@ -259,12 +267,10 @@ class Pipeline:
             return None
 
     def _drop(self, s: RepoSnapshot, keep: Optional[bool] = None):
-        """Clean up after a repository is finished: the host bundle goes (unless it was prepared
-        for another commit that is still pending), the snapshot unless it is kept."""
-        st = self.store.known(s.full_name) or {}
-        bsha = self._bundle_sha(s.full_name)
-        if not (bsha and bsha != s.head_sha and st.get("status") == "pending_host" and st.get("pending_sha") == bsha):
-            self.store.drop_host_bundle(s.full_name)
+        """Clean up after a repository is finished: the host bundle always goes, the snapshot
+        unless it is kept. (A bundle for a newer pending commit is protected by `reread`
+        refusing to read an older one.)"""
+        self.store.drop_host_bundle(s.full_name)
         if not (self._keeps(s) if keep is None else keep):
             self.store.drop_snapshot(s.full_name, s.head_sha)
 
@@ -287,7 +293,7 @@ class Pipeline:
         (d / "system_prompt.md").write_text(SYSTEM_PROMPT)
         (d / "user_prompt.md").write_text(USER_TEMPLATE.format(sha=s.head_sha, text=s.source_text))
         (d / "reading.schema.json").write_text(json.dumps(READING_SCHEMA, indent=1))
-        _atomic_write(d / "snapshot.ref.json", json.dumps({"full_name": s.full_name, "sha": s.head_sha}))
+        atomic_write(d / "snapshot.ref.json", json.dumps({"full_name": s.full_name, "sha": s.head_sha}))
         (d / "INSTRUCTIONS.md").write_text(
             "Read system_prompt.md and user_prompt.md. Write reading.json that validates against "
             "reading.schema.json (quotes copied verbatim from the source text). Then run:\n\n"
