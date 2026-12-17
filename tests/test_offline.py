@@ -239,3 +239,60 @@ def test_no_llm_path_is_valid(tmp_path):
     rep = validate.validate(p)
     assert rep["ok"], rep["violations"][:5]
     assert any(f["shape"] == "ScopedResourceShape" for f in rep["findings"])   # declared absence = finding
+
+
+def _reread_cfg(tmp_path, keep):
+    return config.load(None, {"store": {"dir": str(tmp_path / "kg"), "keep_snapshots": keep},
+                              "llm": {"provider": "none"}, "mapping": {"ols": False}})
+
+
+def test_reread_uses_a_kept_snapshot_without_harvesting(tmp_path, monkeypatch):
+    """With keep_snapshots, a stored snapshot is read again offline (no GitHub call)
+    and the repository lands in the graph; the snapshot is kept for the next reread."""
+    from git2kg.github import GitHub
+    from git2kg.pipeline import Pipeline
+
+    def no_network(*a, **k):
+        raise AssertionError("reread must not call GitHub")
+    monkeypatch.setattr(GitHub, "_request", no_network)
+    cfg = _reread_cfg(tmp_path, True)
+    _, s = snapshot()
+    p = Pipeline(cfg)
+    p.store.save_snapshot(s)
+    out = p.reread("lab/spikekit")
+    assert out["status"] == "in_kg" and out["reread"] is True
+    assert p.store.known("lab/spikekit")["head_sha"] == s.head_sha
+    assert (p.store.snapshot_dir(s.full_name, s.head_sha) / "snapshot.json").exists()
+    assert not p.gh.log     # nothing was fetched from GitHub
+
+
+@pytest.mark.parametrize("keep_flag", [False, True])
+def test_reread_keeps_the_snapshot_for_the_next_reread(tmp_path, keep_flag):
+    """A snapshot that exists was kept on purpose: rereading it without --keep-snapshots
+    must not delete it, and the graph must record it as stored, not as discarded."""
+    from git2kg.pipeline import Pipeline
+    _, s = snapshot()
+    Pipeline(_reread_cfg(tmp_path, True)).store.save_snapshot(s)
+    p = Pipeline(_reread_cfg(tmp_path, keep_flag))
+    assert p.reread("lab/spikekit")["status"] == "in_kg"
+    assert p.reread("lab/spikekit")["status"] == "in_kg"     # a second reread still finds it
+    assert (p.store.snapshot_dir(s.full_name, s.head_sha) / "snapshot.json").exists()
+    g = p.store.extraction_graph(s.full_name)
+    assert list(g.objects(None, URIRef(G2K + "storedAt")))
+    assert not any("not retained" in str(o) for o in g.objects())
+    assert p.cfg["store"]["keep_snapshots"] is keep_flag      # the setting is restored afterward
+
+
+def test_reread_without_a_kept_snapshot_says_how_to_get_one(tmp_path):
+    from git2kg.pipeline import Pipeline
+    p = Pipeline(_reread_cfg(tmp_path, False))
+    with pytest.raises(SystemExit) as e:
+        p.reread("lab/spikekit")
+    assert "--keep-snapshots" in str(e.value)
+
+
+def test_keep_snapshots_flag_sets_the_store_option():
+    import argparse
+    from git2kg.cli import _overrides
+    assert _overrides(argparse.Namespace(keep_snapshots=True))["store"]["keep_snapshots"] is True
+    assert "store" not in _overrides(argparse.Namespace(keep_snapshots=False))

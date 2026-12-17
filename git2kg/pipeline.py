@@ -143,19 +143,29 @@ class Pipeline:
                            key=lambda p: p.stat().st_mtime)
             sha = snaps[-1].parent.name if snaps else None
         if not sha or not (self.store.snapshot_dir(full_name, sha) / "snapshot.json").exists():
-            raise SystemExit(f"no stored snapshot of {full_name} (store.keep_snapshots is false): "
-                             f"use `git2kg add {full_name} --force` to harvest and read it again")
+            raise SystemExit(f"no stored snapshot of {full_name}: snapshots are kept only with --keep-snapshots "
+                             f"(store.keep_snapshots = true) when the repository is harvested. Use "
+                             f"`git2kg add {full_name} --force --keep-snapshots` to harvest and read it again "
+                             f"and keep the snapshot for later rereads")
         s = self.store.load_snapshot(full_name, sha)
         heur = heuristic_classification(s.source_text)
         out = {"repo": s.full_name, "head_sha": sha, "keyword_score": heur["keyword_score"], "reread": True}
+        # The snapshot was kept on purpose, so a reread keeps it (for the next reread) and the
+        # graph records it as stored, whatever store.keep_snapshots says for new harvests.
+        store_cfg = self.cfg["store"]
+        kept_before = store_cfg.get("keep_snapshots")
+        store_cfg["keep_snapshots"] = True
         try:
-            reading, meta = self.read(s)
-        except HostModeRequired:
-            reading, meta = None, None
-        except LLMError as e:
-            out.update(status="error", error=f"LLM: {e}")
-            return self._done(s.full_name, out)
-        return self.finish(s, reading, meta, heur, True, out)
+            try:
+                reading, meta = self.read(s)
+            except HostModeRequired:
+                reading, meta = None, None
+            except LLMError as e:
+                out.update(status="error", error=f"LLM: {e}")
+                return self._done(s.full_name, out)
+            return self.finish(s, reading, meta, heur, True, out)
+        finally:
+            store_cfg["keep_snapshots"] = kept_before
 
     def read(self, s: RepoSnapshot) -> tuple[dict, dict]:
         user = USER_TEMPLATE.format(sha=s.head_sha, text=s.source_text)
