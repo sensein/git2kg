@@ -32,6 +32,9 @@ OK = [
     "ssh://git@github.com:22/MouseLand/suite2p.git",
     "git://github.com/MouseLand/suite2p.git",
     "git+https://github.com/MouseLand/suite2p.git",
+    "git+https://github.com/MouseLand/suite2p.git@v0.14.0#egg=suite2p",
+    "git+https://github.com/MouseLand/suite2p@main",
+    "git+ssh://git@github.com/MouseLand/suite2p.git@3f2a9c1",
     "https://api.github.com/repos/MouseLand/suite2p",
     "https://api.github.com/repos/MouseLand/suite2p/commits",
     "https://raw.githubusercontent.com/MouseLand/suite2p/main/README.md",
@@ -55,7 +58,9 @@ def test_keeps_dots_dashes_underscores():
     "https://github.com/advisories/GHSA-xxxx-yyyy", "https://github.com/security/advisories",
     "https://github.com/site/terms", "https://github.com/customer-stories/x",
     "https://github.com/readme/featured", "https://github.com/enterprises/acme",
-    "orgs/MouseLand", "user-attachments/assets",
+    "https://github.com/solutions/industry/healthcare", "https://github.com/resources/articles/ai",
+    "https://github.com/copilot/c/abc", "https://github.com/education/x",
+    "orgs/MouseLand", "user-attachments/assets", "git+https://github.com/MouseLand@v1",
     "https://gitlab.com/MouseLand/suite2p", "https://example.org/MouseLand/suite2p",
     "https://gist.github.com/someone/abc123", "https://api.github.com/users/MouseLand",
     "bad owner/repo", "-owner/repo", "owner/..",
@@ -80,3 +85,38 @@ def test_cli_normalizes_every_repo_argument(cmd, capsys):
         main(cmd + ["https://github.com/user-attachments/assets/x"])
     assert e.value.code == 2
     assert "not a repository link" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cmd", ["add", "prepare"])
+def test_cli_passes_normalized_names_to_the_pipeline(cmd, monkeypatch, tmp_path):
+    import git2kg.pipeline
+    from git2kg.cli import main
+
+    seen = []
+
+    class FakeStore:
+        def known(self, name):
+            return None
+
+        def rebuild_kg(self):
+            pass
+
+    class FakePipeline:
+        def __init__(self, cfg):
+            self.report, self.store = {}, FakeStore()
+
+        def process(self, full_name, **kw):
+            seen.append(full_name)
+
+        def check_activity(self, repos=None):
+            return {}
+
+        def finalize(self, name):
+            return {"report_file": "", "github_calls": 0, "repos": []}
+
+    monkeypatch.chdir(tmp_path)  # no local git2kg.toml
+    monkeypatch.delenv("GIT2KG_CONFIG", raising=False)
+    monkeypatch.setattr(git2kg.pipeline, "Pipeline", FakePipeline)
+    assert main([cmd, "https://github.com/MouseLand/suite2p/tree/main",
+                 "git@github.com:flatironinstitute/CaImAn.git"]) == 0
+    assert seen == ["MouseLand/suite2p", "flatironinstitute/CaImAn"]

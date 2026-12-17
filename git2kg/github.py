@@ -25,23 +25,33 @@ RAW = "https://raw.githubusercontent.com"
 
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-# first path segments of github.com that are site pages, not owners (GitHub reserves these names)
+# first path segments of github.com that serve site pages, not owners' repositories
+# (on github.com these paths show the site page even where an account of that name exists)
 _RESERVED = {"about", "account", "advisories", "apps", "codespaces", "collections", "contact",
-             "customer-stories", "dashboard", "enterprise", "enterprises", "events", "explore",
-             "features", "issues", "join", "login", "logout", "marketplace", "new", "notifications",
-             "organizations", "orgs", "pricing", "pulls", "readme", "search", "security", "settings",
-             "site", "sponsors", "stars", "topics", "trending", "user-attachments", "users"}
+             "copilot", "customer-stories", "dashboard", "education", "enterprise", "enterprises",
+             "events", "explore", "features", "issues", "join", "login", "logout", "marketplace",
+             "new", "notifications", "organizations", "orgs", "pricing", "pulls", "readme",
+             "resources", "search", "security", "settings", "site", "solutions", "sponsors",
+             "stars", "topics", "trending", "user-attachments", "users"}
 
 
 def parse_repo(text: str) -> str:
     """Return ``owner/repo`` from a repository name or any GitHub link to it.
 
-    Accepts ``owner/repo``; http(s) links with or without scheme or ``www.``, including
-    deep links (``/tree/main/src``, ``/blob/...``, ``/issues/3``, query, fragment);
-    ``git@github.com:owner/repo.git`` (any SSH user), ``ssh://`` and ``git://`` clone URLs,
-    wiki clone URLs (``owner/repo.wiki.git``);
-    ``api.github.com/repos/owner/repo/...`` and ``raw.githubusercontent.com/owner/repo/...``.
-    Raises ValueError for anything else.
+    Accepts:
+
+    - ``owner/repo``;
+    - http(s) links, with or without scheme or ``www.``, including deep links
+      (``/tree/main/src``, ``/blob/...``, ``/issues/3``, ``/wiki/Page``), query and fragment;
+    - clone URLs: ``git@github.com:owner/repo.git`` (any SSH user), ``ssh://``, ``git://``
+      and pip-style ``git+https://`` / ``git+ssh://``, with an ``@ref`` suffix
+      (``git+https://github.com/owner/repo.git@v1.2#egg=repo``);
+    - wiki links: ``owner/repo.wiki.git`` and ``raw.githubusercontent.com/wiki/owner/repo/...``;
+    - ``api.github.com/repos/owner/repo/...`` and ``raw.githubusercontent.com/owner/repo/...``.
+
+    Repeated ``.git`` suffixes are stripped. Raises ValueError for other hosts, gists,
+    github.com site pages (``/orgs/...``, ``/topics/...``, ``/user-attachments/...``, ...)
+    and names that break GitHub's owner/repo rules.
     """
     s = text.strip()
     t = re.sub(r"[?#].*$", "", s)
@@ -68,6 +78,8 @@ def parse_repo(text: str) -> str:
     if len(parts) < 2:
         raise ValueError(f"no owner/repo in {text!r}")
     owner, repo = parts[0], parts[1]
+    if "@" in repo:  # pip-style ref: repo.git@v1.2 (user@ before the host was removed above)
+        repo = repo.split("@", 1)[0]
     while repo.lower().endswith(".git"):
         repo = repo[:-4]
     if repo.lower().endswith(".wiki"):  # GitHub does not allow repository names ending in .wiki
