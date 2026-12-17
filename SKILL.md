@@ -14,7 +14,7 @@ paper records join on the same resource, dataset and agent nodes.
 
 ```bash
 pip install -e '/path/to/git2kg[all]'        # rdflib; [all] adds anthropic, pyshacl, jsonschema
-export GITHUB_TOKEN=...                       # strongly recommended: 5000 requests/hour instead of 60
+export GITHUB_TOKEN=...                       # or GH_TOKEN / GITHUB_READ_TOKEN; strongly recommended: 5000 requests/hour instead of 60
 ```
 
 Pick the reader with `--provider` (or `[llm]` in `git2kg.toml`):

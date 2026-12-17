@@ -5,7 +5,7 @@ set -u
 cd "${0:A:h}/.."
 source ~/.zshrc >/dev/null 2>&1          # loads GITHUB_READ_TOKEN (never printed)
 if [[ -z "${GITHUB_READ_TOKEN:-}${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]]; then
-  echo "no GitHub token in the environment (GITHUB_READ_TOKEN / GITHUB_TOKEN)" >&2; exit 1
+  echo "no GitHub token in the environment (GITHUB_READ_TOKEN / GITHUB_TOKEN / GH_TOKEN)" >&2; exit 1
 fi
 mkdir -p output
 echo "scan started $(date -u +%FT%TZ)" >> output/scan.log

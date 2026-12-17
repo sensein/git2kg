@@ -30,7 +30,7 @@ For each repository, git2kg:
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e '.[all]'     # or '.' for rdflib only
-export GITHUB_TOKEN=ghp_...     # 5000 requests/hour; without it GitHub allows 60
+export GITHUB_TOKEN=ghp_...     # or GH_TOKEN / GITHUB_READ_TOKEN; 5000 requests/hour, without one GitHub allows 60
 ```
 
 ## Use
