@@ -8,7 +8,7 @@ instance_base = "https://brainkb.org/kb/"   # same base as structsense: shared n
 resource_key = "repo"                      # repo: github.com/owner/name | name: like structsense (may merge same-named repos)
 
 [github]
-token_env = ["GITHUB_TOKEN", "GH_TOKEN"]
+token_env = ["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_READ_TOKEN"]   # first one set wins
 min_stars = 5
 include_forks = false
 pushed_after = ""                          # e.g. "2021-01-01"

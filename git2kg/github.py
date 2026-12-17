@@ -1,7 +1,7 @@
 """Minimal GitHub REST client (stdlib only) that logs every request for provenance.
 
 Unauthenticated, GitHub allows 60 core requests and 10 searches per hour; set
-GITHUB_TOKEN (or GH_TOKEN) for 5000/hour. File contents are read from
+GITHUB_TOKEN (or GH_TOKEN, GITHUB_READ_TOKEN) for 5000/hour. File contents are read from
 raw.githubusercontent.com at a pinned commit, which does not use the API quota.
 """
 from __future__ import annotations
