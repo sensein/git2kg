@@ -178,6 +178,34 @@ def test_reobserved_weeks_stay_valid(tmp_path):
     assert rep["ok"], rep["violations"][:5]
 
 
+def test_run_without_weekly_stats_keeps_stored_weeks(tmp_path):
+    """GitHub often answers the weekly stats endpoint with nothing: such a run adds its
+    per-run observations and leaves the weeks already stored untouched."""
+    pytest.importorskip("pyshacl")
+    from git2kg import validate
+    from git2kg.store import Store
+    SOSA = "http://www.w3.org/ns/sosa/"
+    cfg, s, *_ = build()
+    head = {"sha": "a" * 40, "commit": {"committer": {"date": "2026-11-01T10:00:00Z"}}}
+    store = Store(tmp_path / "kg")
+    store.append_observations(s.full_name, kg.observation_graph(
+        cfg, s.full_name, s.name, s.repo, head, 2, [{"week": 1730000000, "total": 4}, {"week": 1730604800, "total": 1}],
+        "2026-12-07T00:00:00.000000Z"))
+    store.append_observations(s.full_name, kg.observation_graph(
+        cfg, s.full_name, s.name, s.repo, head, 2, [], "2026-12-14T00:00:00.000000Z"))
+    p = store.repo_dir(s.full_name) / "observations.ttl"
+    g = Graph().parse(p, format="turtle")
+    weeks = set(g.subjects(URIRef(SOSA + "observedProperty"), URIRef(G2K + "property/commits_per_week")))
+    assert len(weeks) == 2
+    for o in weeks:
+        times = [t.toPython().isoformat() for t in g.objects(o, URIRef(SOSA + "resultTime"))]
+        assert times == ["2026-12-07T00:00:00+00:00"]
+    assert {int(v) for o in weeks for v in g.objects(o, URIRef(BKR + "observationValue"))} == {4, 1}
+    assert len(set(g.subjects(URIRef(SOSA + "observedProperty"), URIRef(G2K + "property/stars")))) == 2
+    rep = validate.validate(p)
+    assert rep["ok"], rep["violations"][:5]
+
+
 def test_shacl_gate(tmp_path):
     pytest.importorskip("pyshacl")
     from git2kg import validate

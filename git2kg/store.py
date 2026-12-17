@@ -10,7 +10,8 @@
       repos/<owner>__<name>/
         extraction.ttl                   the BKR graph of the latest snapshot
         activity.ttl                     every activity check of this repository (append-only)
-        observations.ttl                 dated observations at every refresh (append-only time series)
+        observations.ttl                 dated observations at every refresh (time series; per-run values
+                                         accumulate, a week's commit total is replaced when re-observed)
         record.json  reading.json  llm_meta.json  grounding.json
         history/<sha>.ttl                graphs of earlier snapshots (kept, never deleted)
       snapshots/<owner>__<name>/<sha>/source.txt, snapshot.json
@@ -145,7 +146,8 @@ class Store:
             old = Graph().parse(p, format="turtle")
             for o in set(g.subjects(RDF.type, SOSA_OBSERVATION)):
                 old.remove((o, None, None))
-            g = old + g
+            old += g
+            g = old
         _atomic_write(p, g.serialize(format="turtle"))
 
     def append_runs(self, g: Graph):
