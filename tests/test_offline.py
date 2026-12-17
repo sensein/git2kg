@@ -296,3 +296,105 @@ def test_keep_snapshots_flag_sets_the_store_option():
     from git2kg.cli import _overrides
     assert _overrides(argparse.Namespace(keep_snapshots=True))["store"]["keep_snapshots"] is True
     assert "store" not in _overrides(argparse.Namespace(keep_snapshots=False))
+
+
+def _host_pipeline(tmp_path, monkeypatch, keep):
+    """A host-mode pipeline whose GitHub client and harvest return the fixture snapshot."""
+    import git2kg.pipeline as pl
+    cfg = config.load(None, {"store": {"dir": str(tmp_path / "kg"), "keep_snapshots": keep},
+                             "llm": {"provider": "host"}, "mapping": {"ols": False}})
+    p = pl.Pipeline(cfg)
+    current = {}
+
+    def at(sha):
+        _, s = snapshot()
+        s.head_sha = sha
+        s.repo = {**s.repo, "full_name": s.full_name, "name": "spikekit", "default_branch": "main"}
+        current["s"] = s
+        return s
+
+    p.gh.repo = lambda name: current["s"].repo
+    p.gh.commit = lambda name, ref: {"sha": current["s"].head_sha, "commit": {}}
+    p.gh.commit_activity = lambda name: []
+    monkeypatch.setattr(pl, "harvest", lambda gh, name, cfg, ref=None: current["s"])
+    return p, at
+
+
+def _write_reading(p, model):
+    d = p.store.host_dir("lab/spikekit")
+    (d / "reading.json").write_text(json.dumps(READING))
+    (d / "reading.meta.json").write_text(json.dumps({"reader_model": model}))
+    return d
+
+
+def test_host_mode_keeps_the_snapshot_through_ingest_for_a_later_reread(tmp_path, monkeypatch):
+    """scan/prepare with --keep-snapshots, then `ingest` without it: the snapshot stays (so
+    reread works), the host bundle is removed, and the graph records where the text is."""
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=True)
+    s = at("a" * 40)
+    assert p.process("lab/spikekit", explicit=True, force=True)["status"] == "pending_host"
+    _write_reading(p, "model-A")
+
+    p2 = Pipeline_without_keep(tmp_path)                      # a later `git2kg ingest`, no flag
+    out = p2.ingest_host("lab/spikekit", str(p2.store.host_dir("lab/spikekit") / "reading.json"), "x", explicit=None)
+    assert out["status"] == "in_kg"
+    assert (p2.store.snapshot_dir(s.full_name, s.head_sha) / "snapshot.json").exists()
+    assert not p2.store.host_dir("lab/spikekit").exists()
+    stored = [str(o) for o in p2.store.extraction_graph(s.full_name).objects(None, URIRef(G2K + "storedAt"))]
+    assert stored and (p2.store.root / stored[0]).exists()
+    assert p2.reread("lab/spikekit")["status"] == "in_kg"
+
+
+def Pipeline_without_keep(tmp_path):
+    from git2kg.pipeline import Pipeline
+    return Pipeline(config.load(None, {"store": {"dir": str(tmp_path / "kg"), "keep_snapshots": False},
+                                       "llm": {"provider": "none"}, "mapping": {"ols": False}}))
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_reading_is_never_ingested_for_a_later_commit(tmp_path, monkeypatch, keep):
+    """Prepare and ingest at commit A, then the head moves and the repository is prepared
+    again at commit B: the bundle must not still hold A's reading (with or without kept
+    snapshots), so `pending` lists it and `ingest --all` does not pick it up."""
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=keep)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-A")
+    assert p.ingest_host("lab/spikekit", str(d / "reading.json"), "x")["status"] == "in_kg"
+
+    at("b" * 40)
+    assert p.process("lab/spikekit", explicit=True, force=True)["status"] == "pending_host"
+    d = p.store.host_dir("lab/spikekit")
+    assert json.loads((d / "snapshot.ref.json").read_text())["sha"] == "b" * 40
+    for name in ("reading.json", "reading.meta.json", "reading.checks.jsonl"):
+        assert not (d / name).exists(), name
+    assert [f for f, b in p.pending_bundles() if not (b / "reading.json").exists()] == ["lab/spikekit"]
+
+
+def test_preparing_the_same_commit_again_keeps_its_reading(tmp_path, monkeypatch):
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=False)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    d = _write_reading(p, "model-A")
+    p.process("lab/spikekit", explicit=True, force=True)     # e.g. `prepare` run twice
+    assert (d / "reading.json").exists()
+
+
+def test_reread_of_a_pending_repository_removes_its_bundle(tmp_path, monkeypatch):
+    p, at = _host_pipeline(tmp_path, monkeypatch, keep=False)
+    at("a" * 40)
+    p.process("lab/spikekit", explicit=True, force=True)
+    _write_reading(p, "half-written")
+    p2 = Pipeline_without_keep(tmp_path)
+    assert p2.reread("lab/spikekit")["status"] == "in_kg"
+    assert not p2.store.host_dir("lab/spikekit").exists()
+    assert p2.pending_bundles() == []
+
+
+def test_stored_at_matches_the_lowercased_snapshot_directory():
+    cfg, s, rec, grounding, _, domain = build()
+    s.full_name = "Lab/SpikeKit"
+    cfg = {**cfg, "store": {**cfg["store"], "keep_snapshots": True}}
+    g = kg.build(cfg, s, rec, record.coerce_reading(copy.deepcopy(READING)), META, domain, grounding, {})
+    stored = [str(o) for o in g.objects(None, URIRef(G2K + "storedAt"))]
+    assert stored == [f"snapshots/lab__spikekit/{s.head_sha}/source.txt"]

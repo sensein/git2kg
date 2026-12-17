@@ -50,12 +50,22 @@ tail -f output/scan.log
 
 Loads `GITHUB_READ_TOKEN` from `~/.zshrc` (git2kg also accepts `GITHUB_TOKEN` / `GH_TOKEN`),
 runs every configured query up to GitHub's 1000 results each into `output/`, waits out rate
-limits, rebuilds `output/kg.ttl` every 50 repositories, then validates and writes
-`output/status.txt`. Re-running resumes. The script passes `--keep-snapshots`, so LLM readings can
-be added later without re-harvesting: `git2kg reread owner/repo --store output --provider anthropic`
-(or host mode below). Elsewhere snapshots are deleted after processing unless you pass
-`--keep-snapshots` (or set `store.keep_snapshots = true`); without them, `reread` stops and
+limits and rebuilds `output/kg.ttl` every 50 repositories. With an LLM provider it then validates;
+in host mode it stops after the harvest, with bundles waiting for readings (see below). Either way
+it writes `output/status.txt`, and re-running resumes.
+
+The script passes `--keep-snapshots`, and that choice sticks to each repository: a later
+`git2kg ingest` keeps the snapshot too, without the option. So another LLM's reading can be added
+later without re-harvesting: `git2kg reread owner/repo --store output --provider anthropic`
+(`reread` uses a provider; reading it yourself again means `git2kg prepare`, which harvests).
+Elsewhere snapshots are deleted after processing unless you pass `--keep-snapshots` (or set
+`store.keep_snapshots = true`); without one, `reread` stops and
 `git2kg add owner/repo --force --keep-snapshots` harvests the repository again.
+
+Kept snapshots accumulate, one per harvested commit, under `snapshots/<owner>__<repo>/<sha>/`
+(about 100-150 KB each). `reread` reads the latest; older commit folders can be deleted. Host
+bundles (`host/<owner>__<repo>/`) are always removed once a repository is ingested, and a bundle
+prepared for a new commit never keeps the reading written for an earlier one.
 
 ## Host mode: you are the LLM
 

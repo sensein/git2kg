@@ -78,14 +78,19 @@ class Store:
         return self.root / "snapshots" / slug(full_name.lower()) / sha
 
     def drop_snapshot(self, full_name: str, sha: str):
-        """Delete the stored snapshot text and the host bundle (store.keep_snapshots = false).
-        The graph keeps the text's sha256 and the commit, which pin exactly what was read."""
+        """Delete the stored snapshot text (when it is not kept). The graph keeps the text's
+        sha256 and the commit, which pin exactly what was read."""
         d = self.snapshot_dir(full_name, sha)
         shutil.rmtree(d, ignore_errors=True)
         try:
             d.parent.rmdir()
         except OSError:
             pass
+
+    def drop_host_bundle(self, full_name: str):
+        """Delete the host-mode bundle (prompts, reading.json and its checks). Done whenever a
+        repository is finished, kept snapshots or not: a reading belongs to one snapshot and
+        must never be picked up again for a later commit."""
         shutil.rmtree(self.host_dir(full_name), ignore_errors=True)
 
     def host_dir(self, full_name: str) -> Path:

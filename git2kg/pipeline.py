@@ -106,6 +106,9 @@ class Pipeline:
 
         s = harvest(self.gh, full_name, self.cfg, ref=head)
         self.store.save_snapshot(s)
+        # whether this harvest keeps its snapshot sticks to the repository, so a later
+        # `ingest` (host mode) keeps it too without being given --keep-snapshots again
+        self.store.repo_state(full_name)["keep_snapshot"] = bool(self.cfg["store"].get("keep_snapshots"))
         heur = heuristic_classification(s.source_text)
         out.update(head_sha=s.head_sha, keyword_score=heur["keyword_score"])
         if not explicit and heur["keyword_score"] < int(self.cfg["classify"]["prefilter_min_score"]):
@@ -150,22 +153,16 @@ class Pipeline:
         s = self.store.load_snapshot(full_name, sha)
         heur = heuristic_classification(s.source_text)
         out = {"repo": s.full_name, "head_sha": sha, "keyword_score": heur["keyword_score"], "reread": True}
-        # The snapshot was kept on purpose, so a reread keeps it (for the next reread) and the
-        # graph records it as stored, whatever store.keep_snapshots says for new harvests.
-        store_cfg = self.cfg["store"]
-        kept_before = store_cfg.get("keep_snapshots")
-        store_cfg["keep_snapshots"] = True
         try:
-            try:
-                reading, meta = self.read(s)
-            except HostModeRequired:
-                reading, meta = None, None
-            except LLMError as e:
-                out.update(status="error", error=f"LLM: {e}")
-                return self._done(s.full_name, out)
-            return self.finish(s, reading, meta, heur, True, out)
-        finally:
-            store_cfg["keep_snapshots"] = kept_before
+            reading, meta = self.read(s)
+        except HostModeRequired:
+            reading, meta = None, None
+        except LLMError as e:
+            out.update(status="error", error=f"LLM: {e}")
+            return self._done(s.full_name, out)
+        # a reread keeps the snapshot it read, so it can be read again, and the graph records
+        # it as stored, whatever store.keep_snapshots says for new harvests
+        return self.finish(s, reading, meta, heur, True, out, keep_snapshot=True)
 
     def read(self, s: RepoSnapshot) -> tuple[dict, dict]:
         user = USER_TEMPLATE.format(sha=s.head_sha, text=s.source_text)
@@ -177,8 +174,9 @@ class Pipeline:
         return record_mod.coerce_reading(reading), meta
 
     def finish(self, s: RepoSnapshot, reading: Optional[dict], meta: Optional[dict], heur: dict,
-               explicit: bool, out: dict) -> dict:
+               explicit: bool, out: dict, keep_snapshot: Optional[bool] = None) -> dict:
         full_name = s.full_name
+        keep = self._keeps(s) if keep_snapshot is None else keep_snapshot
         g = record_mod.Grounder(s.source_text)
         if reading:
             domain = {k: reading[k] for k in ("is_neuroscience", "primary_domain", "secondary_domains",
@@ -200,7 +198,7 @@ class Pipeline:
             st.update(status="not_neuroscience", head_sha=s.head_sha, checked_at=now_iso(),
                       domain=domain["primary_domain"], domain_method=domain["method"])
             out["status"] = "not_neuroscience"
-            self._drop(s)
+            self._drop(s, keep)
             return self._done(full_name, out, touch=False)
 
         rec, grounding = record_mod.build_record(s, reading, meta, domain)
@@ -211,7 +209,8 @@ class Pipeline:
         mappings = {}
         if self.cfg["mapping"].get("ols"):
             mappings = ols.map_record(rec, int(self.cfg["mapping"].get("timeout", 20)))
-        graph = kg.build(self.cfg, s, rec, reading, meta, domain, grounding, mappings)
+        gcfg = {**self.cfg, "store": {**self.cfg["store"], "keep_snapshots": keep}}   # what the graph says about the text
+        graph = kg.build(gcfg, s, rec, reading, meta, domain, grounding, mappings)
         res = kg.resource_iri(self.cfg, full_name, s.name)
 
         prev_record, prev_sha = st.get("record_iri"), st.get("head_sha")
@@ -233,14 +232,22 @@ class Pipeline:
                   datasets_in_code=[h["name"] for h in s.dataset_hits], warnings=s.warnings)
         st.pop("pending_sha", None)
         st.pop("pending_explicit", None)
-        self._drop(s)
+        self._drop(s, keep)
         out.update(status="in_kg", triples=len(graph), removed_by_grounding=len(grounding["removed"]),
                    datasets=len(s.dataset_hits), dependencies=len(s.dependencies),
                    entities=len(grounding["entities"]), superseded=superseded)
         return self._done(full_name, out)
 
-    def _drop(self, s: RepoSnapshot):
-        if not self.cfg["store"].get("keep_snapshots"):
+    def _keeps(self, s: RepoSnapshot) -> bool:
+        """Keep this snapshot: --keep-snapshots now, or when it was harvested."""
+        return bool(self.cfg["store"].get("keep_snapshots")
+                    or (self.store.known(s.full_name) or {}).get("keep_snapshot"))
+
+    def _drop(self, s: RepoSnapshot, keep: Optional[bool] = None):
+        """Clean up after a repository is finished: the host bundle always goes, the snapshot
+        unless it is kept."""
+        self.store.drop_host_bundle(s.full_name)
+        if not (self._keeps(s) if keep is None else keep):
             self.store.drop_snapshot(s.full_name, s.head_sha)
 
     def _done(self, full_name: str, out: dict, touch: bool = True) -> dict:
@@ -253,6 +260,11 @@ class Pipeline:
     # ---------------------------------------------------------- host mode
     def prepare_host(self, s: RepoSnapshot):
         d = self.store.host_dir(s.full_name)
+        ref = d / "snapshot.ref.json"
+        if ref.exists() and json.loads(ref.read_text()).get("sha") != s.head_sha:
+            # a reading (and its meta and checks) belongs to the snapshot it was written for
+            for name in ("reading.json", "reading.meta.json", "reading.checks.jsonl"):
+                (d / name).unlink(missing_ok=True)
         d.mkdir(parents=True, exist_ok=True)
         (d / "system_prompt.md").write_text(SYSTEM_PROMPT)
         (d / "user_prompt.md").write_text(USER_TEMPLATE.format(sha=s.head_sha, text=s.source_text))

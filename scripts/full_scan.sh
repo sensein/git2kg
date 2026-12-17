@@ -12,7 +12,8 @@ echo "scan started $(date -u +%FT%TZ)" >> output/scan.log
 provider="${GIT2KG_PROVIDER:-host}"
 extra=()
 [[ "$provider" == host ]] && extra=(--prefilter 0)   # host mode: Claude reads every candidate's description + README
-# --keep-snapshots: LLM readings can be added later with `git2kg reread`, without harvesting again
+# --keep-snapshots: kept through a later `git2kg ingest` too, so `git2kg reread` can add another
+# LLM's reading without harvesting again
 .venv/bin/git2kg scan --store output --max 1000 --provider "$provider" --keep-snapshots "${extra[@]}" "$@" >> output/scan.log 2>&1
 code=$?
 echo "scan ended $(date -u +%FT%TZ) exit=$code" >> output/scan.log
