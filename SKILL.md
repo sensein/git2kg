@@ -31,7 +31,7 @@ Pick the reader with `--provider` (or `[llm]` in `git2kg.toml`):
 
 ```bash
 git2kg scan [--query "topic:nwb"] [--owner AllenInstitute] [--limit 20]   # discover + add neuroscience repos
-git2kg add owner/repo [owner/repo ...]      # add specific repos (no prefilter, kept whatever the domain)
+git2kg add owner/repo [owner/repo ...]      # add specific repos by name or any GitHub link (no prefilter, kept whatever the domain)
 git2kg refresh                              # re-extract repos whose default branch moved, activity-check all,
                                             # append dated observations; rebuild kg.ttl / kg.trig
 git2kg watch --interval 24h                 # refresh forever (or cron: 0 3 * * * git2kg refresh)

@@ -128,6 +128,14 @@ def main(argv=None) -> int:
     sub.add_parser("rebuild", parents=[common], help="rebuild kg.ttl from the per-repository graphs")
 
     args = ap.parse_args(argv)
+    from git2kg.github import parse_repo
+    try:  # any GitHub link or owner/repo -> owner/repo
+        if getattr(args, "repos", None):
+            args.repos = [parse_repo(x) for x in args.repos]
+        if args.cmd in ("ingest", "check-reading") and args.repo:
+            args.repo = parse_repo(args.repo)
+    except ValueError as e:
+        ap.error(str(e))
     cfg = config_mod.load(args.config, _overrides(args))
 
     from git2kg.pipeline import Pipeline, log, watch
@@ -184,7 +192,7 @@ def main(argv=None) -> int:
         p.store.rebuild_kg()
         rep = p.finalize("scan")
     elif args.cmd == "add":
-        names = [x.removeprefix("https://github.com/").removesuffix(".git").strip("/") for x in args.repos]
+        names = args.repos
         for full in names:
             p.process(full, explicit=True, force=args.force)
         p.report["activity"] = p.check_activity([n for n in names if p.store.known(n) and p.store.known(n).get("status") == "in_kg"])
@@ -203,7 +211,7 @@ def main(argv=None) -> int:
         rep = p.finalize("activity")
     elif args.cmd == "prepare":
         for full in args.repos:
-            p.process(full.removeprefix("https://github.com/").strip("/"), explicit=True, force=True)
+            p.process(full, explicit=True, force=True)
         rep = p.finalize("prepare")
     elif args.cmd == "ingest":
         if args.all:
